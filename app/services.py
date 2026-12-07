@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from .auth import require_permission
@@ -52,19 +52,26 @@ def build_financial_series(
     transactions = store.list_transactions(account.id)
 
     # TODO EXAMEN 2 — INVARIANTES DE LA SERIE FINANCIERA
-    # La implementación actual tiene tres defectos intencionales:
-    #   - ignora movimientos activos anteriores al período;
-    #   - incluye movimientos inactivos;
-    #   - omite los días sin movimientos.
-    # El último balance debe coincidir con:
-    # openingBalance + suma de net del período.
+    # Solo participan movimientos activos. Los anteriores a from_date forman
+    # parte del saldo inicial, los posteriores a to_date no participan y cada
+    # día del período aparece una vez aunque no tenga movimientos.
+    zero = Decimal("0.00")
     opening_balance = account.opening_balance
     by_day: dict[date, dict[str, Decimal]] = defaultdict(
-        lambda: {"income": Decimal("0.00"), "expense": Decimal("0.00")}
+        lambda: {"income": zero, "expense": zero}
     )
 
     for transaction in transactions:
-        if from_date <= transaction.transaction_date <= to_date:
+        if not transaction.is_active:
+            continue
+        signed = (
+            transaction.amount
+            if transaction.transaction_type == "INCOME"
+            else -transaction.amount
+        )
+        if transaction.transaction_date < from_date:
+            opening_balance += signed
+        elif transaction.transaction_date <= to_date:
             bucket = by_day[transaction.transaction_date]
             if transaction.transaction_type == "INCOME":
                 bucket["income"] += transaction.amount
@@ -73,9 +80,11 @@ def build_financial_series(
 
     balance = opening_balance
     points: list[FinancialPoint] = []
-    for current_date in sorted(by_day):
-        income = by_day[current_date]["income"]
-        expense = by_day[current_date]["expense"]
+    current_date = from_date
+    while current_date <= to_date:
+        day = by_day.get(current_date, {"income": zero, "expense": zero})
+        income = day["income"]
+        expense = day["expense"]
         net = income - expense
         balance += net
         points.append(
@@ -87,6 +96,7 @@ def build_financial_series(
                 balance=balance,
             )
         )
+        current_date += timedelta(days=1)
 
     return FinancialSeries(
         account=account,
