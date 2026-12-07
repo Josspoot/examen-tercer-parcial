@@ -68,9 +68,10 @@ const CREATE_TRANSACTION = `
   }
 `;
 
-async function graphql(query, variables = {}) {
+async function graphql(query, variables = {}, signal = undefined) {
   const response = await fetch("/graphql", {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${elements.token.value}`,
@@ -118,8 +119,21 @@ async function loadAccounts() {
   }
 }
 
+// TODO EXAMEN 4 — RESPUESTAS FUERA DE ORDEN
+// Cada consulta cancela la anterior con AbortController y además lleva un
+// número de secuencia: solo la petición más reciente puede pintar, cambiar el
+// estado o limpiar el dashboard.
+let seriesController = null;
+let seriesSequence = 0;
+
 async function loadSeries() {
   if (!elements.account.value) return;
+  seriesController?.abort();
+  const controller = new AbortController();
+  seriesController = controller;
+  const sequence = ++seriesSequence;
+  const isLatest = () => sequence === seriesSequence;
+
   const requestedAccount = elements.account.value;
   const requestedFrom = elements.fromDate.value;
   const requestedTo = elements.toDate.value;
@@ -132,17 +146,19 @@ async function loadSeries() {
       fromDate: requestedFrom,
       toDate: requestedTo,
       delayMs,
-    });
+    }, controller.signal);
 
-    // TODO EXAMEN 4 — RESPUESTAS FUERA DE ORDEN
-    // Si una petición lenta termina después que otra más reciente, este código
-    // pinta datos obsoletos. Implementa una estrategia y explica en README.md
-    // por qué elegiste AbortController, un número de secuencia u otra opción.
+    if (!isLatest()) return;
     renderSeries(data.accountFinancialSeries);
     setStatus(`Actualizado: ${data.accountFinancialSeries.accountName}.`);
   } catch (error) {
+    // Una petición cancelada u obsoleta no es un error para el usuario y no
+    // debe borrar el resultado de la petición más reciente.
+    if (error.name === "AbortError" || !isLatest()) return;
     setStatus(error.message, true);
     clearDashboard();
+  } finally {
+    if (seriesController === controller) seriesController = null;
   }
 }
 
