@@ -2,6 +2,16 @@
 
 **Alumno:** Josué Enmanuel Poot Mateo
 
+## Contenido
+
+- [Diagnóstico inicial (TODO 0)](#diagnóstico-inicial-todo-0)
+- [1. Ejecución](#1-ejecución)
+- [2. Diagnóstico y decisiones](#2-diagnóstico-y-decisiones)
+- [3. Resultados](#3-resultados)
+- [4. Decisión arquitectónica](#4-decisión-arquitectónica)
+- [5. Uso responsable de IA](#5-uso-responsable-de-ia)
+- [Historial de commits](#historial-de-commits)
+
 ## Diagnóstico inicial (TODO 0)
 
 Antes de modificar el código ejecuté `pytest` y levanté el servidor para reproducir cada síntoma con peticiones GraphQL y en el navegador.
@@ -80,7 +90,7 @@ pytest
 Resultado esperado al terminar el examen:
 
 ```text
-15 passed
+16 passed
 ```
 
 Puede aparecer un aviso de deprecación de Starlette o HTTPX, no es una falla. El servidor conserva los movimientos creados desde el dashboard hasta que se detiene, para volver a los datos iniciales basta con reiniciarlo.
@@ -124,10 +134,13 @@ Puede aparecer un aviso de deprecación de Starlette o HTTPX, no es una falla. E
 | `test_single_day_period_keeps_red_balance_and_ignores_later_movements` | Financiera | Un período de un solo día en Caja, con un egreso creado el 10 de noviembre, abre y cierra en -50.00 con un solo punto en cero, el movimiento posterior a `toDate` no participa |
 | `test_company_a_cannot_write_into_company_b_account` | Seguridad | La mutación de Empresa A sobre `account-b-private` recibe "Cuenta no disponible", la respuesta no contiene nombre, saldo, empresa ni identificador y no se agrega ninguna fila, además `sin-lectura-empresa-a` recibe "Permiso insuficiente" |
 | `test_idempotency_normalizes_amount_and_is_scoped_by_company` | Idempotencia | Un reintento con `"40"` en lugar de `"40.00"` devuelve el mismo id, otra llave con los mismos datos crea otro movimiento y la Empresa B puede usar la misma llave sin error |
+| `test_concurrent_retries_with_the_same_key_create_a_single_row` | Idempotencia (extra) | 16 hilos envían la misma operación al mismo tiempo, todos reciben el mismo id y solo existe una fila, lo que confirma que la búsqueda y la inserción están dentro del mismo `lock`. Para comprobar que la prueba sí detecta el error, desactivé temporalmente la búsqueda de la llave y la prueba falló |
+
+Las tres primeras sustituyen a los casos omitidos, la cuarta es adicional.
 
 ## 3. Resultados
 
-- **pytest:** `15 passed` (4 que ya pasaban, 8 que fallaban al inicio y 3 propias), sin fallidas ni omitidas.
+- **pytest:** `16 passed` (4 que ya pasaban, 8 que fallaban al inicio y 4 propias), sin fallidas ni omitidas.
 - **Banco del 1 al 7 de noviembre:** saldo inicial **1200.00** (1000.00 de saldo base más el ingreso de 200.00 del 31 de octubre) y saldo final **1450.00**.
 
 | Fecha | Ingresos | Egresos | Net | Saldo |
@@ -140,8 +153,12 @@ Puede aparecer un aviso de deprecación de Starlette o HTTPX, no es una falla. E
 | 2026-11-06 | 0.00 | 0.00 | 0.00 | 1450.00 |
 | 2026-11-07 | 0.00 | 0.00 | 0.00 | 1450.00 |
 
+![Dashboard de Banco del 1 al 7 de noviembre con saldo inicial de 1,200.00 y final de 1,450.00](docs/dashboard-banco.png)
+
 - **Día sin movimientos:** el 3 de noviembre solo tiene el movimiento inactivo de 9,999.00, que no participa, por eso aparece con ingresos y egresos en 0.00, `net` en 0.00 y el mismo saldo del día anterior (1400.00). El día sigue en la serie para que la gráfica y la tabla tengan todas las fechas del período.
-- **Repetir una llave:** con el servidor recién iniciado, enviar dos veces `exam-key-001` devolvió `tx-100` las dos veces, y reutilizar la misma llave con importe 26.00 devolvió el error "La llave de idempotencia ya se usó con otros datos".
+- **Repetir una llave:** con el servidor recién iniciado, enviar dos veces `exam-key-001` devolvió `tx-100` las dos veces, y reutilizar la misma llave con importe 26.00 devolvió el error "La llave de idempotencia ya se usó con otros datos". En el dashboard, el botón **Ejecutar doble envío** muestra el mismo identificador en los dos envíos.
+
+![Resultado del doble envío con el mismo identificador](docs/doble-envio.png)
 
 ## 4. Decisión arquitectónica
 
@@ -168,3 +185,19 @@ Usaría una combinación, una **cola con publicación/suscripción** para la com
 - **En qué la usé:** usé un asistente de IA para revisar el código base, proponer la estructura de las correcciones y redactar un primer borrador de las pruebas y de este README.
 - **Qué decidí y revisé yo:** el asistente me planteó dos opciones para la llave de idempotencia, global o por empresa, y elegí por empresa para no filtrar información entre empresas. También revisé que el error de llave repetida usara `ValidationError` de `app.errors` y no `ValueError`, y que en el dashboard la cancelación no pasara por `clearDashboard()`, porque eso habría vuelto a borrar el resultado nuevo.
 - **Cómo comprobé las invariantes:** ejecuté `pytest` después de cada TODO (8 fallidas, luego 6, 2 y finalmente 0), sin modificar `tests/test_visible.py`. Repetí las consultas en GraphQL para confirmar los saldos de Banco, el mensaje "Cuenta no disponible" y los identificadores repetidos, y probé la carrera de peticiones en el navegador. También agregué casos que no vienen en las pruebas visibles, como un período de un día, un movimiento posterior a `toDate` y un importe escrito como `"40"`, para comprobar que la solución no dependiera solo de los datos visibles.
+
+## Historial de commits
+
+Cada corrección quedó en su propio commit para que se pueda revisar por separado.
+
+| Commit | TODO | Cambio |
+| ------ | ---- | ------ |
+| [`4229c62`](https://github.com/Josspoot/examen-tercer-parcial/commit/4229c62) | TODO 0 | Diagnóstico inicial en el README |
+| [`8555f8a`](https://github.com/Josspoot/examen-tercer-parcial/commit/8555f8a) | TODO 1 | Aislamiento por empresa y cuentas inactivas |
+| [`82fbcf7`](https://github.com/Josspoot/examen-tercer-parcial/commit/82fbcf7) | TODO 2 | Saldo inicial con movimientos activos previos y todos los días del período |
+| [`6b61cf5`](https://github.com/Josspoot/examen-tercer-parcial/commit/6b61cf5) | TODO 3 | Idempotencia por empresa |
+| [`359d04f`](https://github.com/Josspoot/examen-tercer-parcial/commit/359d04f) | TODO 4 | Respuestas fuera de orden con AbortController y secuencia |
+| [`5fe5fe1`](https://github.com/Josspoot/examen-tercer-parcial/commit/5fe5fe1) | TODO 5 | Tres pruebas propias |
+| [`dd5fb1e`](https://github.com/Josspoot/examen-tercer-parcial/commit/dd5fb1e) | TODO 6 | README con ejecución, decisiones, resultados y arquitectura |
+| [`4fad754`](https://github.com/Josspoot/examen-tercer-parcial/commit/4fad754) | Extra | Prueba de reintentos concurrentes |
+| [`0e13991`](https://github.com/Josspoot/examen-tercer-parcial/commit/0e13991) | Extra | Capturas del dashboard |
