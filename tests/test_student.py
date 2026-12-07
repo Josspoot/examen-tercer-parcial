@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from threading import Barrier
 
 from fastapi.testclient import TestClient
 
+from app.services import create_transaction
 from app.store import store
 
 from .conftest import graphql
@@ -147,3 +151,30 @@ def test_idempotency_normalizes_amount_and_is_scoped_by_company(
         other_key["data"]["createTransaction"]["id"],
     }
     assert sum(item.idempotency_key == "student-key" for item in store.transactions) == 2
+
+
+def test_concurrent_retries_with_the_same_key_create_a_single_row() -> None:
+    """Varios reintentos simultáneos con la misma llave comparten el lock:
+    todos reciben el mismo id y solo existe una fila."""
+
+    session = store.get_session("admin-empresa-a")
+    workers = 16
+    barrier = Barrier(workers)
+
+    def send() -> str:
+        barrier.wait()
+        return create_transaction(
+            store,
+            session,
+            account_id="account-a-bank",
+            transaction_date=date(2026, 11, 7),
+            transaction_type="INCOME",
+            amount_text="25.00",
+            idempotency_key="concurrent-key",
+        ).id
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        ids = list(pool.map(lambda _: send(), range(workers)))
+
+    assert len(set(ids)) == 1
+    assert sum(item.idempotency_key == "concurrent-key" for item in store.transactions) == 1
